@@ -1,0 +1,97 @@
+name: Release DMG
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version label for the DMG (e.g. 1.0.0)"
+        required: false
+        default: "1.0.0-dev"
+      publish_release:
+        description: "Publish as a GitHub Release (creates tag if needed)"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-dmg:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine release version
+        id: meta
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAG_NAME="${GITHUB_REF_NAME}"
+            VERSION="${TAG_NAME#v}"
+            SHOULD_RELEASE="true"
+          else
+            RAW="${{ inputs.version }}"
+            VERSION="${RAW#v}"
+            TAG_NAME="v${VERSION}"
+            SHOULD_RELEASE="${{ inputs.publish_release }}"
+          fi
+          echo "tag=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "should_release=${SHOULD_RELEASE}" >> "$GITHUB_OUTPUT"
+
+      - name: Run unit tests
+        run: swift test
+
+      - name: Build Universal .app and package .dmg
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          BUILD_NUMBER: ${{ github.run_number }}
+          UNIVERSAL: "1"
+        run: ./scripts/build_dmg.sh
+
+      - name: Upload DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BoshiamyLookup-v${{ steps.meta.outputs.version }}-macOS
+          path: |
+            dist/*.dmg
+            dist/*.dmg.sha256
+
+      - name: Publish GitHub Release
+        if: steps.meta.outputs.should_release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          DMG_FILE="dist/BoshiamyLookup-v${VERSION}-macOS.dmg"
+          SHA_FILE="${DMG_FILE}.sha256"
+
+          cat > /tmp/release_notes.md <<'EOF'
+          ## Installation (macOS 13+)
+          1. Download the `.dmg` file below and open it.
+          2. Drag **BoshiamyLookup.app** into the **Applications** folder.
+          3. Launch **BoshiamyLookup** from Applications (it appears in your top Menu Bar).
+
+          > **First-time Gatekeeper note (unsigned / ad-hoc build):**
+          > If macOS warns that the app cannot be verified, open **System Settings → Privacy & Security** and click **Open Anyway**, or run:
+          > ```bash
+          > xattr -cr /Applications/BoshiamyLookup.app
+          > ```
+
+          > **Code table note:**
+          > This release does not include proprietary Boshiamy code tables. Import or drag-and-drop your own `.cin` / Rime `.dict.yaml` / `.txt` file after launching.
+          EOF
+
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" "$DMG_FILE" "$SHA_FILE" --clobber
+          else
+            gh release create "$TAG_NAME" "$DMG_FILE" "$SHA_FILE" \
+              --title "BoshiamyLookup ${TAG_NAME}" \
+              --notes-file /tmp/release_notes.md \
+              --generate-notes
+          fi

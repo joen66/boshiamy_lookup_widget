@@ -27,9 +27,17 @@ swift test
 # 編譯 Release 執行檔並打包 dist/BoshiamyLookup.app
 ./scripts/build_app.sh
 
+# 打包可安裝的 .dmg（內含 Applications 捷徑，加上 UNIVERSAL=1 可建置雙架構）
+VERSION=1.0.0 UNIVERSAL=1 ./scripts/build_dmg.sh
+
 # 啟動應用程式
 open dist/BoshiamyLookup.app
 ```
+
+### GitHub Actions 自動建置與發佈 DMG
+
+- 每次 push 或 PR 到 `main` 時，`.github/workflows/ci.yml` 會自動在 `macos-15` 執行 `swift test` 與 `.app` 建置驗證。
+- 推送版本標籤（例如 `git tag v1.0.0 && git push origin v1.0.0`）或在 GitHub Actions 頁面手動觸發 **Release DMG**，會自動建置通用二進位（Apple Silicon + Intel）`.dmg` 與 `.sha256`，並發佈至 GitHub Releases。
 
 若要常駐使用並開啟「登入 macOS 時自動啟動」，可將 `dist/BoshiamyLookup.app` 複製到 `/Applications` 後啟動，或直接加入「系統設定 → 一般 → 登入項目」。
 
