@@ -1,0 +1,34 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+Icon?
+
+# Swift Package Manager & Xcode
+.build/
+.swiftpm/
+Package.resolved
+*.xcodeproj/
+*.xcworkspace/
+DerivedData/
+xcuserdata/
+
+# Packaged application output
+dist/
+*.app/
+*.icns
+*.iconset/
+*.dmg
+*.zip
+
+# Never commit local Boshiamy / input method code tables
+*.cin
+*.tab
+*.box
+*.dict.yaml
+*.db
+*.sqlite
+*.sqlite3
+Cache/
+Imported/
+table_config.json
