@@ -322,27 +322,39 @@ public struct CinParser: Sendable {
     }
 
     private func decodeText(_ data: Data) -> String? {
-        // Strip UTF-8 BOM if present
+        // 1. UTF-8 with BOM
         if data.count >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF {
             if let str = String(data: data.dropFirst(3), encoding: .utf8) {
                 return str
             }
         }
+        // 2. UTF-16 with explicit BOM (FE FF or FF FE)
+        if data.count >= 2 && ((data[0] == 0xFE && data[1] == 0xFF) || (data[0] == 0xFF && data[1] == 0xFE)) {
+            if let utf16 = String(data: data, encoding: .utf16) {
+                return utf16
+            }
+        }
+        // 3. Plain UTF-8
         if let utf8 = String(data: data, encoding: .utf8) {
             return utf8
         }
-        if let utf16 = String(data: data, encoding: .utf16) {
-            return utf16
-        }
-        let big5Encoding = CFStringConvertEncodingToNSStringEncoding(
+        // 4. Big5 / Big5-HKSCS (common for legacy Traditional Chinese .cin tables)
+        let big5HKSCS = CFStringConvertEncodingToNSStringEncoding(
             CFStringEncoding(CFStringEncodings.big5_HKSCS_1999.rawValue)
         )
-        if let big5 = String(data: data, encoding: String.Encoding(rawValue: big5Encoding)) {
+        if let big5 = String(data: data, encoding: String.Encoding(rawValue: big5HKSCS)) {
             return big5
         }
         let plainBig5 = CFStringConvertEncodingToNSStringEncoding(
             CFStringEncoding(CFStringEncodings.big5.rawValue)
         )
-        return String(data: data, encoding: String.Encoding(rawValue: plainBig5))
+        if let big5 = String(data: data, encoding: String.Encoding(rawValue: plainBig5)) {
+            return big5
+        }
+        // 5. Fallback UTF-16 without BOM only if data contains NUL bytes typical of UTF-16
+        if data.contains(0x00) {
+            return String(data: data, encoding: .utf16)
+        }
+        return nil
     }
 }

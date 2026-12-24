@@ -1,4 +1,5 @@
 import AppKit
+import BoshiamyCore
 import SwiftUI
 
 /// Borderless floating NSPanel that can appear directly over macOS Full-Screen Spaces
@@ -271,33 +272,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         guard let screen = activeScreen else { return }
 
+        var buttonRect: CGRect?
+        var isStatusWindowVisible = false
         if let button = statusItem.button,
            let buttonWindow = button.window {
-            let buttonRect = buttonWindow.convertToScreen(button.frame)
-            let menuBarHeight = screen.frame.maxY - screen.visibleFrame.maxY
-            let isMenuBarVisibleOnScreen =
+            buttonRect = buttonWindow.convertToScreen(button.frame)
+            isStatusWindowVisible =
                 buttonWindow.screen == screen &&
                 buttonWindow.isVisible &&
-                buttonWindow.occlusionState.contains(.visible) &&
-                buttonRect.minY < screen.frame.maxY - 2 &&
-                (!triggeredByHotKey || menuBarHeight >= 20)
-
-            if isMenuBarVisibleOnScreen {
-                let minX = screen.visibleFrame.minX + 8
-                let maxX = screen.visibleFrame.maxX - panelSize.width - 8
-                let desiredX = buttonRect.midX - panelSize.width / 2.0
-                let clampedX = min(max(desiredX, minX), maxX)
-                let y = buttonRect.minY - panelSize.height - 6
-                panel.setFrame(NSRect(x: clampedX, y: y, width: panelSize.width, height: panelSize.height), display: true)
-                return
-            }
+                buttonWindow.occlusionState.contains(.visible)
         }
 
-        // Full-Screen Space or auto-hidden menu bar: Spotlight-style upper-center overlay
-        let x = screen.frame.midX - panelSize.width / 2.0
-        let topOffset = max(72.0, screen.frame.height * 0.14)
-        let y = screen.frame.maxY - topOffset - panelSize.height
-        panel.setFrame(NSRect(x: x, y: max(screen.frame.minY + 24, y), width: panelSize.width, height: panelSize.height), display: true)
+        let context = PanelLayoutCalculator.Context(
+            panelSize: panelSize,
+            screenFrame: screen.frame,
+            screenVisibleFrame: screen.visibleFrame,
+            statusButtonFrame: buttonRect,
+            isStatusWindowVisibleOnScreen: isStatusWindowVisible,
+            triggeredByHotKey: triggeredByHotKey
+        )
+        let frame = PanelLayoutCalculator.calculateFrame(for: context)
+        panel.setFrame(frame, display: true)
     }
 
     // MARK: - Outside Click Dismissal

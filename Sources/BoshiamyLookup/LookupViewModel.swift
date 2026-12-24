@@ -360,15 +360,10 @@ final class LookupViewModel: ObservableObject {
     }
 
     private func recordHistoryIfAppropriate(_ raw: String) {
-        let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleaned.isEmpty, cleaned.count <= 6 else { return }
-        var list = recentHistory.filter { $0 != cleaned }
-        list.insert(cleaned, at: 0)
-        if list.count > 12 {
-            list = Array(list.prefix(12))
-        }
-        recentHistory = list
-        UserDefaults.standard.set(list, forKey: Keys.recentHistory)
+        let updated = LookupHistory.record(raw, into: recentHistory)
+        guard updated != recentHistory else { return }
+        recentHistory = updated
+        UserDefaults.standard.set(updated, forKey: Keys.recentHistory)
     }
 
     func clearHistory() {

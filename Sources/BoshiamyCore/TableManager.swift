@@ -252,12 +252,12 @@ public actor TableManager {
         return loadExistingTables()
     }
 
-    /// Scans common macOS input method directories for existing Boshiamy `.cin` or Rime `.dict.yaml` files.
-    public func detectLocalMacTables() -> [DetectedLocalTable] {
+    /// Scans common macOS input method directories (or custom search directories) for existing Boshiamy `.cin` or Rime `.dict.yaml` files.
+    public func detectLocalMacTables(searchLocations customLocations: [(URL, String)]? = nil) -> [DetectedLocalTable] {
         let fm = FileManager.default
         let home = fm.homeDirectoryForCurrentUser
 
-        let searchLocations: [(URL, String)] = [
+        let searchLocations: [(URL, String)] = customLocations ?? [
             (home.appendingPathComponent("Library/Application Support/OpenVanilla/UserData/TableBased"), "OpenVanilla 香草輸入法"),
             (home.appendingPathComponent("Library/Rime"), "Rime 鼠鬚管"),
             (home.appendingPathComponent("Library/Input Methods"), "使用者輸入法目錄"),

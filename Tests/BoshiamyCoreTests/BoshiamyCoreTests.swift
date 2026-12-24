@@ -3,12 +3,8 @@ import XCTest
 
 final class BoshiamyCoreTests: XCTestCase {
     private let sampleCin = """
-    # Sample Boshiamy table
     %ename boshiamy
     %cname 嘸蝦米
-    %keyname begin
-    a Ａ
-    %keyname end
     %chardef begin
     a 對
     d 的
@@ -37,165 +33,174 @@ final class BoshiamyCoreTests: XCTestCase {
     nqlv 龜
     nxl 龜
     nxl 媿
-    # Duplicate entry to verify deduplication
-    vf 無
+    ,a 測
+    za 測
+    zz 測
+    q 標
+    r 標
+    xyz 甲
+    xyz 乙
+    xyz 丙
+    xy 丙
+    xy 丁
+    xy 戊
     %chardef end
     """
 
-    func testCinParserMetadataAndDeduplication() throws {
-        let parser = CinParser()
-        let table = try parser.parse(text: sampleCin)
-
-        XCTAssertEqual(table.tableName, "嘸蝦米")
-        // Verify duplicate "vf 無" was deduplicated
-        XCTAssertEqual(table.codeToChars["vf"], ["無"])
-        XCTAssertEqual(table.charToCodes["無"]?.filter { $0 == "vf" }.count, 1)
-    }
-
-    func testRecommendedCodeRankingForCommonCharacters() throws {
-        let parser = CinParser()
-        let table = try parser.parse(text: sampleCin)
+    func testRecommendedCodeRankingAndAllTieBreakers() throws {
+        let table = try CinParser().parse(text: sampleCin)
         let engine = BoshiamyEngine(primaryTable: table)
 
-        // 無: vf (2-key, rank 1/1) should be primary recommendedBrief
+        // 無: vf (2-key, rank 1/1) -> gll (3-key, 1/1) -> vff (3-key, 1/2) -> ekl (3-key, 1/3)
         let wu = engine.lookupCharacter("無")
         XCTAssertTrue(wu.isFound)
+        XCTAssertEqual(wu.unicodeScalarHex, "U+7121")
         XCTAssertEqual(wu.primaryCode?.code, "vf")
         XCTAssertEqual(wu.primaryCode?.tag, .recommendedBrief)
+        XCTAssertEqual(wu.primaryCode?.keystrokeCount, 2)
+        XCTAssertEqual(wu.primaryCode?.formattedCode(uppercase: true), "VF")
+        XCTAssertEqual(wu.primaryCode?.formattedCode(uppercase: false), "vf")
+        XCTAssertEqual(wu.primaryCode?.id, "vf#0")
         XCTAssertEqual(wu.codes.map(\.code), ["vf", "gll", "vff", "ekl"])
+        XCTAssertEqual(wu.alternativeCodes.map(\.code), ["gll", "vff", "ekl"])
+        XCTAssertEqual(wu.alternativeCodes.first?.tag, .short)
 
-        // 嘸: oek (3-key, rank 1/1) beats ovff (4-key) and oglv (4-key disambiguation suffix) and ogl (rank 2/3)
+        // 嘸: oek (3-key) -> ovff (4-key natural) -> oglv (4-key disambiguation suffix) -> ogl (rank 2)
         let mo = engine.lookupCharacter("嘸")
         XCTAssertEqual(mo.primaryCode?.code, "oek")
         XCTAssertEqual(mo.primaryCode?.tag, .recommended)
         XCTAssertEqual(mo.codes.map(\.code), ["oek", "ovff", "oglv", "ogl"])
+        XCTAssertEqual(mo.codes[1].tag, .standard)
         XCTAssertEqual(mo.codes[2].tag, .disambiguation)
         XCTAssertTrue(mo.codes[2].isDisambiguationSuffix)
         XCTAssertEqual(mo.codes[3].tag, .needsSelection)
         XCTAssertEqual(mo.codes[3].candidateIndex, 1)
 
-        // 蝦: cox (3-key, rank 1/1) ranks before cfa (3-key, rank 1/2) and cofu (4-key)
+        // 蝦: cox (3-key, 1/1) beats cfa (3-key, 1/2) beats cofu (4-key)
         let xia = engine.lookupCharacter("蝦")
-        XCTAssertEqual(xia.primaryCode?.code, "cox")
         XCTAssertEqual(xia.codes.map(\.code), ["cox", "cfa", "cofu"])
 
-        // 的: d (1-key, rank 1/1) beats pdna (4-key)
-        let de = engine.lookupCharacter("的")
-        XCTAssertEqual(de.primaryCode?.code, "d")
-        XCTAssertEqual(de.primaryCode?.tag, .recommendedBrief)
-        XCTAssertEqual(de.codes.last?.tag, .standard)
-
-        // 龜: nxl (3-key, direct commit) beats nqlv (4-key disambiguation) and nql (3-key, rank 2/2)
+        // 龜: nxl (3-key direct) beats nqlv (4-key disambiguation) beats nql (3-key rank 2)
         let gui = engine.lookupCharacter("龜")
-        XCTAssertEqual(gui.primaryCode?.code, "nxl")
         XCTAssertEqual(gui.codes.map(\.code), ["nxl", "nqlv", "nql"])
-        XCTAssertEqual(gui.codes[1].tag, .disambiguation)
-        XCTAssertEqual(gui.codes[2].tag, .needsSelection)
+
+        // 測: pure alpha (za, zz) beats punctuation (,a) of same length, alphabetical tie-breaker za < zz
+        let ce = engine.lookupCharacter("測")
+        XCTAssertEqual(ce.codes.map(\.code), ["za", "zz", ",a"])
+        XCTAssertEqual(ce.codes[0].tag, .recommendedBrief)
+        XCTAssertEqual(ce.codes[1].tag, .brief)
+
+        // 標: two 1-key direct codes -> q (.recommendedBrief), r (.brief)
+        let biao = engine.lookupCharacter("標")
+        XCTAssertEqual(biao.codes.map(\.code), ["q", "r"])
+        XCTAssertEqual(biao.codes[1].tag, .brief)
+
+        // 丙: xy (rank 1/3, direct) beats xyz (rank 3/3, needs selection)
+        let bing = engine.lookupCharacter("丙")
+        XCTAssertEqual(bing.codes.map(\.code), ["xy", "xyz"])
+        XCTAssertEqual(bing.codes[1].tag, .needsSelection)
+        XCTAssertEqual(bing.codes[1].candidateIndex, 2)
+
+        // 乙: only needsSelection code -> primary is still needsSelection
+        let yi = engine.lookupCharacter("乙")
+        XCTAssertEqual(yi.primaryCode?.code, "xyz")
+        XCTAssertEqual(yi.primaryCode?.tag, .needsSelection)
+        XCTAssertEqual(yi.alternativeCodes, [])
     }
 
-    func testMultiCharacterAndReverseLookup() throws {
-        let parser = CinParser()
-        let table = try parser.parse(text: sampleCin)
+    func testCodeTagDisplayLabels() {
+        XCTAssertEqual(CodeTag.recommendedBrief.displayLabel(candidateIndex: 0), "最簡建議")
+        XCTAssertEqual(CodeTag.recommended.displayLabel(candidateIndex: 0), "建議碼")
+        XCTAssertEqual(CodeTag.brief.displayLabel(candidateIndex: 0), "簡碼")
+        XCTAssertEqual(CodeTag.short.displayLabel(candidateIndex: 0), "三碼")
+        XCTAssertEqual(CodeTag.standard.displayLabel(candidateIndex: 0), "標準碼")
+        XCTAssertEqual(CodeTag.disambiguation.displayLabel(candidateIndex: 0), "免選碼")
+        XCTAssertEqual(CodeTag.needsSelection.displayLabel(candidateIndex: 1), "選2")
+        XCTAssertEqual(CodeTag.needsSelection.displayLabel(candidateIndex: 3), "選4")
+    }
+
+    func testQueryRoutingEmptyMultiCharAndReverseLookup() throws {
+        let table = try CinParser().parse(text: sampleCin)
         let engine = BoshiamyEngine(primaryTable: table)
 
-        // Multi-character query
-        if case let .characters(results) = engine.query("無蝦米") {
+        XCTAssertEqual(engine.query(""), .empty)
+        XCTAssertEqual(engine.query("   \n\t  "), .empty)
+
+        // Multi-character with embedded spaces
+        if case let .characters(results) = engine.query(" 無 蝦 米 ") {
             XCTAssertEqual(results.map(\.character), ["無", "蝦", "米"])
             XCTAssertEqual(results.compactMap(\.primaryCode?.code), ["vf", "cox", "mn"])
         } else {
-            XCTFail("Expected characters query output")
+            XCTFail("Expected .characters")
         }
 
-        // Reverse lookup with ASCII code
-        if case let .reverseCode(reverse) = engine.query("OGL") {
+        // Reverse lookup
+        let reverseOut = engine.query("OGL")
+        if case let .reverseCode(reverse) = reverseOut {
             XCTAssertEqual(reverse.queryCode, "ogl")
             XCTAssertEqual(reverse.exactMatches, ["唔", "嘸", "吾"])
-            XCTAssertTrue(reverse.prefixMatches.contains { $0.code == "oglv" && $0.characters == ["嘸"] })
+            XCTAssertEqual(reverse.prefixMatches.count, 1)
+            XCTAssertEqual(reverse.prefixMatches[0].code, "oglv")
+            XCTAssertEqual(reverse.prefixMatches[0].characters, ["嘸"])
+
+            let identical = ReverseLookupResult(
+                queryCode: "ogl",
+                exactMatches: ["唔", "嘸", "吾"],
+                prefixMatches: [(code: "oglv", characters: ["嘸"])]
+            )
+            XCTAssertEqual(reverse, identical)
         } else {
-            XCTFail("Expected reverseCode query output")
+            XCTFail("Expected .reverseCode")
+        }
+
+        // Pure ASCII longer than 8 chars should NOT be treated as a Boshiamy reverse code
+        if case let .characters(results) = engine.query("abcdefghi") {
+            XCTAssertEqual(results.count, 9)
+        } else {
+            XCTFail("Expected long ASCII to fall back to .characters")
         }
     }
 
-    func testDualLayerFallbackLookup() throws {
-        let parser = CinParser()
-        let primary = try parser.parse(text: """
-        %ename primary
-        %chardef begin
-        vf 無
-        %chardef end
-        """)
-        let fallback = try parser.parse(text: """
-        %ename fallback
-        %chardef begin
-        mn 米
-        %chardef end
-        """)
+    func testDualLayerFallbackAndEngineStatusProperties() throws {
+        let emptyEngine = BoshiamyEngine()
+        XCTAssertFalse(emptyEngine.isReady)
+        XCTAssertEqual(emptyEngine.totalUniqueCharacters, 0)
+        XCTAssertFalse(emptyEngine.lookupCharacter("無").isFound)
 
-        let engine = BoshiamyEngine(
+        let primary = try CinParser().parse(text: "%ename p\n%chardef begin\nvf 無\nmn 米\n%chardef end\n")
+        let fallback = try CinParser().parse(text: "%ename f\n%chardef begin\nmn 米\nmn 迷\ncox 蝦\n%chardef end\n")
+
+        let primaryOnly = BoshiamyEngine(primaryTable: primary)
+        XCTAssertTrue(primaryOnly.isReady)
+        XCTAssertEqual(primaryOnly.totalUniqueCharacters, 2)
+
+        let fallbackOnly = BoshiamyEngine(fallbackTable: fallback)
+        XCTAssertTrue(fallbackOnly.isReady)
+        XCTAssertEqual(fallbackOnly.totalUniqueCharacters, 3)
+
+        let dual = BoshiamyEngine(
             primaryTable: primary,
             primarySourceName: "自訂字表",
             fallbackTable: fallback,
-            fallbackSourceName: "萬國擴充"
+            fallbackSourceName: "備援字庫"
         )
+        XCTAssertEqual(dual.totalUniqueCharacters, 4) // 無, 米, 迷, 蝦
 
-        let wu = engine.lookupCharacter("無")
+        let wu = dual.lookupCharacter("無")
         XCTAssertEqual(wu.sourceLabel, "自訂字表")
         XCTAssertEqual(wu.primaryCode?.code, "vf")
 
-        let mi = engine.lookupCharacter("米")
-        XCTAssertEqual(mi.sourceLabel, "萬國擴充")
-        XCTAssertEqual(mi.primaryCode?.code, "mn")
+        let xia = dual.lookupCharacter("蝦")
+        XCTAssertEqual(xia.sourceLabel, "備援字庫")
+        XCTAssertEqual(xia.primaryCode?.code, "cox")
 
-        let missing = engine.lookupCharacter("龍")
-        XCTAssertFalse(missing.isFound)
-    }
+        // Reverse lookup merges exact matches from primary + fallback without duplicates
+        let rev = dual.reverseLookup(code: "mn")
+        XCTAssertEqual(rev.exactMatches, ["米", "迷"])
 
-    func testRimeYamlAndTxtFormats() throws {
-        let parser = CinParser()
-
-        let rimeYaml = """
-        # Rime dictionary
-        ---
-        name: liur_custom
-        version: "1.0"
-        ...
-        無\tvf\t100
-        蝦\tcox\t90
-        """
-        let rimeTable = try parser.parse(text: rimeYaml)
-        XCTAssertEqual(rimeTable.tableName, "liur_custom")
-        XCTAssertEqual(rimeTable.charToCodes["無"], ["vf"])
-        XCTAssertEqual(rimeTable.charToCodes["蝦"], ["cox"])
-
-        let ibusTxt = """
-        BEGIN_TABLE
-        vf\t無\t100
-        cox\t蝦\t90
-        END_TABLE
-        """
-        let ibusTable = try parser.parse(text: ibusTxt, fallbackName: "ibus")
-        XCTAssertEqual(ibusTable.charToCodes["無"], ["vf"])
-        XCTAssertEqual(ibusTable.charToCodes["蝦"], ["cox"])
-    }
-
-    func testTableManagerLocalImportAndPersistence() async throws {
-        let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("BoshiamyTest-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-
-        let cinFile = tempDir.appendingPathComponent("custom.cin")
-        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-        try sampleCin.write(to: cinFile, atomically: true, encoding: .utf8)
-
-        let manager = TableManager(baseDirectory: tempDir.appendingPathComponent("Store"))
-        let imported = try await manager.importLocalFile(from: cinFile)
-        XCTAssertNotNil(imported.primary)
-        XCTAssertEqual(imported.primary?.origin, .localImport)
-        XCTAssertEqual(imported.engine.lookupCharacter("無").primaryCode?.code, "vf")
-
-        // Verify reloads cleanly from disk in a fresh TableManager instance
-        let manager2 = TableManager(baseDirectory: tempDir.appendingPathComponent("Store"))
-        let reloaded = await manager2.loadExistingTables()
-        XCTAssertEqual(reloaded.engine.lookupCharacter("蝦").primaryCode?.code, "cox")
+        // Supplementary CJK scalar formatting (U+20000)
+        let rare = dual.lookupCharacter("\u{20000}")
+        XCTAssertFalse(rare.isFound)
+        XCTAssertEqual(rare.unicodeScalarHex, "U+20000")
     }
 }

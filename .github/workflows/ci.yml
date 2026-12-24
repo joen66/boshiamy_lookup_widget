@@ -32,8 +32,10 @@ jobs:
       - name: Show Swift toolchain version
         run: swift --version
 
-      - name: Run unit tests
-        run: swift test
+      - name: Run unit tests and enforce coverage gate (>= 90%)
+        env:
+          MIN_COVERAGE: "90.0"
+        run: ./scripts/check_coverage.sh
 
       - name: Build and verify .app bundle
         run: ./scripts/build_app.sh
